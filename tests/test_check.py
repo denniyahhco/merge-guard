@@ -173,18 +173,25 @@ def fake_gh(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     body: str,
-    comments: str,
+    comments: list[str],
+    comments_fail: bool = False,
     fail: bool = False,
 ) -> None:
+    import json as _json
+
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (tmp_path / "body.txt").write_text(body)
-    (tmp_path / "comments.txt").write_text(comments)
+    (tmp_path / "body.json").write_text(_json.dumps({"body": body}))
+    (tmp_path / "comments.json").write_text(
+        _json.dumps([{"body": c} for c in comments])
+    )
     script = bin_dir / "gh"
     script.write_text(
         "#!/bin/sh\n"
         + ("exit 1\n" if fail else "")
-        + 'case "$3" in */comments) cat "$FAKE/comments.txt";; *) cat "$FAKE/body.txt";; esac\n'
+        + 'case "$2" in */comments*) '
+        + ("exit 1;;" if comments_fail else 'cat "$FAKE/comments.json";;')
+        + ' *) cat "$FAKE/body.json";; esac\n'
     )
     script.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
@@ -192,34 +199,52 @@ def fake_gh(
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
 
 
+def guard(base: str) -> list[str]:
+    return check.run(base, git("rev-parse", "HEAD"), "agent", check.github_issue_text)
+
+
 def test_attribution_in_a_comment_counts(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_gh(
-        repo, monkeypatch, "Broken.", "Thanks.\n## Attribution\n- Introduced: abc\n"
+        repo, monkeypatch, "Broken.", ["Thanks.", "## Attribution\n- Introduced: abc\n"]
     )
     base = git("rev-parse", "HEAD")
     review(commit("a.txt", "fix: a (#7)\n\n" + TRAILER))
-    assert (
-        check.run(base, git("rev-parse", "HEAD"), "agent", check.github_issue_text)
-        == []
-    )
+    assert guard(base) == []
 
 
 def test_issue_with_no_attribution_anywhere_is_refused(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake_gh(repo, monkeypatch, "Broken.", "Thanks.\n")
+    fake_gh(repo, monkeypatch, "Broken.", ["Thanks."])
     base = git("rev-parse", "HEAD")
     review(commit("a.txt", "fix: a (#7)\n\n" + TRAILER))
-    problems = check.run(
-        base, git("rev-parse", "HEAD"), "agent", check.github_issue_text
+    assert "issue #7 has no Attribution section" in guard(base)[0]
+
+
+def test_a_heading_split_across_body_and_comment_does_not_count(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_gh(repo, monkeypatch, "Broken.\n##", ["Attribution is pending."])
+    base = git("rev-parse", "HEAD")
+    review(commit("a.txt", "fix: a (#7)\n\n" + TRAILER))
+    assert "issue #7 has no Attribution section" in guard(base)[0]
+
+
+def test_an_attributed_body_passes_when_comments_cannot_be_read(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_gh(
+        repo, monkeypatch, "## Attribution\n- Introduced: abc\n", [], comments_fail=True
     )
-    assert "issue #7 has no Attribution section" in problems[0]
+    base = git("rev-parse", "HEAD")
+    review(commit("a.txt", "fix: a (#7)\n\n" + TRAILER))
+    assert guard(base) == []
 
 
 def test_issue_lookup_failure_is_unreadable(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake_gh(repo, monkeypatch, "", "", fail=True)
+    fake_gh(repo, monkeypatch, "", [], fail=True)
     assert check.github_issue_text("7") is None
