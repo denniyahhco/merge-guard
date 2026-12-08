@@ -3,7 +3,7 @@
 
 Every commit in the pull request (merges excluded) must:
   - carry a Co-Authored-By trailer naming a versioned model, or a `Human-Authored: yes` line;
-  - if it is a fix, name an issue (#N) whose body has an Attribution section.
+  - if it is a fix, name an issue (#N) whose body or a comment has an Attribution section.
 At least one commit in the pull request must carry a recorded external code review
 (a note under refs/notes/external-review, written by record-external-review).
 
@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable
+from typing import Any
 
 NOTES_REF = "refs/notes/external-review"
 MODEL_TRAILER = re.compile(
@@ -90,17 +91,35 @@ def commit_problems(sha: str, message: str, lookup: IssueLookup) -> list[str]:
     return problems
 
 
-def github_issue_body(number: str) -> str | None:
+def github_issue_text(number: str) -> str | None:
+    """The issue's body, or failing an Attribution section there, the section from a comment.
+
+    The local commit-msg guard accepts the section in the body or any comment. Each text is matched on its own,
+    so a heading cannot be assembled across two of them, and comments are fetched only when the body lacks one.
+    """
     repo = os.environ["GITHUB_REPOSITORY"]
+    body = gh_json(f"repos/{repo}/issues/{number}")
+    if body is None:
+        return None
+    text = body.get("body") or ""
+    if ATTRIBUTION.search(text):
+        return text
+    comments = gh_json(f"repos/{repo}/issues/{number}/comments?per_page=100")
+    if comments is None:
+        return None
+    found = [
+        c.get("body") or "" for c in comments if ATTRIBUTION.search(c.get("body") or "")
+    ]
+    return found[0] if found else text
+
+
+def gh_json(path: str) -> Any:
     got = subprocess.run(
-        ["gh", "api", f"repos/{repo}/issues/{number}"],
-        capture_output=True,
-        text=True,
-        check=False,
+        ["gh", "api", path], capture_output=True, text=True, check=False
     )
     if got.returncode != 0:
         return None
-    return json.loads(got.stdout).get("body") or ""
+    return json.loads(got.stdout)
 
 
 def run(base: str, head: str, pr_author: str, lookup: IssueLookup) -> list[str]:
@@ -126,7 +145,7 @@ def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print(__doc__, file=sys.stderr)
         return 2
-    problems = run(argv[1], argv[2], os.environ.get("PR_AUTHOR", ""), github_issue_body)
+    problems = run(argv[1], argv[2], os.environ.get("PR_AUTHOR", ""), github_issue_text)
     for problem in problems:
         print(f"::error::{problem}")
     if problems:
