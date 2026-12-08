@@ -3,7 +3,7 @@
 
 Every commit in the pull request (merges excluded) must:
   - carry a Co-Authored-By trailer naming a versioned model, or a `Human-Authored: yes` line;
-  - if it is a fix, name an issue (#N) whose body has an Attribution section.
+  - if it is a fix, name an issue (#N) whose body or a comment has an Attribution section.
 At least one commit in the pull request must carry a recorded external code review
 (a note under refs/notes/external-review, written by record-external-review).
 
@@ -90,17 +90,24 @@ def commit_problems(sha: str, message: str, lookup: IssueLookup) -> list[str]:
     return problems
 
 
-def github_issue_body(number: str) -> str | None:
+def github_issue_text(number: str) -> str | None:
+    """The issue's body and all its comments, the same text the local commit-msg guard searches."""
     repo = os.environ["GITHUB_REPOSITORY"]
-    got = subprocess.run(
-        ["gh", "api", f"repos/{repo}/issues/{number}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if got.returncode != 0:
-        return None
-    return json.loads(got.stdout).get("body") or ""
+    texts = []
+    for path, jq in (
+        (f"repos/{repo}/issues/{number}", '.body // ""'),
+        (f"repos/{repo}/issues/{number}/comments", ".[].body"),
+    ):
+        got = subprocess.run(
+            ["gh", "api", "--paginate", path, "--jq", jq],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if got.returncode != 0:
+            return None
+        texts.append(got.stdout)
+    return "\n".join(texts)
 
 
 def run(base: str, head: str, pr_author: str, lookup: IssueLookup) -> list[str]:
@@ -126,7 +133,7 @@ def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print(__doc__, file=sys.stderr)
         return 2
-    problems = run(argv[1], argv[2], os.environ.get("PR_AUTHOR", ""), github_issue_body)
+    problems = run(argv[1], argv[2], os.environ.get("PR_AUTHOR", ""), github_issue_text)
     for problem in problems:
         print(f"::error::{problem}")
     if problems:
