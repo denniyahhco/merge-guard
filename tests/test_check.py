@@ -248,3 +248,29 @@ def test_issue_lookup_failure_is_unreadable(
 ) -> None:
     fake_gh(repo, monkeypatch, "", [], fail=True)
     assert check.github_issue_text("7") is None
+
+
+def sync_shaped(repo: Path, strategy: list[str]) -> str:
+    """A release-style branch off base with an unreviewed, trailer-less commit, merged back."""
+    base = git("rev-parse", "HEAD")
+    git("switch", "-q", "-c", "main")
+    commit("a.txt", "release: v9")
+    git("switch", "-q", "develop")
+    commit("b.txt", "feat: b\n\n" + TRAILER)
+    tip = git("rev-parse", "HEAD")
+    git("merge", "-q", "--no-edit", *strategy, "main")
+    return tip
+
+
+def test_pull_request_that_leaves_the_base_tree_unchanged_is_exempt(repo: Path) -> None:
+    tip = sync_shaped(repo, ["-s", "ours"])
+    assert run(tip) == []
+
+
+def test_pull_request_that_changes_the_tree_is_still_checked(repo: Path) -> None:
+    tip = sync_shaped(repo, [])
+    problems = run(tip)
+    assert any("no Co-Authored-By trailer" in p for p in problems), problems
+    assert any("carries a recorded external code review" in p for p in problems), (
+        problems
+    )

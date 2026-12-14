@@ -146,8 +146,19 @@ jobs:
               return json.loads(got.stdout)
 
 
+          def same_tree(base: str, head: str) -> bool:
+              return (
+                  git("rev-parse", f"{base}^{{tree}}").strip()
+                  == git("rev-parse", f"{head}^{{tree}}").strip()
+              )
+
+
           def run(base: str, head: str, pr_author: str, lookup: IssueLookup) -> list[str]:
               if pr_author in BOT_AUTHORS:
+                  return []
+              if same_tree(base, head):
+                  # A pull request that leaves the base tree byte-identical (the content-preserving
+                  # main -> develop sync after a release) brings in no code to review.
                   return []
               commits = pr_commits(base, head)
               if not commits:

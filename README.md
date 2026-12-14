@@ -9,7 +9,8 @@ server-side copy of the local agent commit rules:
 - at least one commit carries a recorded external code review (`record-external-review` writes and pushes
   `refs/notes/external-review`).
 
-Dependabot pull requests, `fixup!`/`squash!`/`amend!` commits and `.planning/`-only commits are exempt.
+Dependabot pull requests, `fixup!`/`squash!`/`amend!` commits, `.planning/`-only commits and a pull request
+whose head tree equals its base tree (the content-preserving `main` -> `develop` sync after a release) are exempt.
 
 The workflow runs inside other repositories, where this private repository cannot be checked out, so
 `build.py` embeds `check.py` in `.github/workflows/merge-guard.yml`. After changing `check.py`:
